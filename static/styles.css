@@ -1156,7 +1156,280 @@ html[data-layout="split"] .doc-sheet { max-width: 100%; padding: 32px 36px 76px;
   box-shadow: var(--shadow);
   z-index: 80;
 }
-#block-popover, #size-popover, #line-popover, #color-popover, #image-popover, #table-popover { left: 0; right: auto; }
+#block-popover, #size-popover, #line-popover, #color-popover, #image-popover, #table-popover, #math-popover { left: 0; right: auto; }
+.math-menu-pop { min-width: 236px; padding: 7px; }
+.math-menu-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.math-menu-info {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.math-menu-info strong { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.math-menu-info small { font-size: 11px; color: var(--muted); }
+
+/* ---------- 行内数学公式与独立公式块 ---------- */
+.math-inline {
+  display: inline-block;
+  padding: 0 .22em;
+  margin: 0 .06em;
+  border-radius: 5px;
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: background .14s, box-shadow .14s;
+}
+.math-inline:hover {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.math-inline .katex { font-size: 1.04em; }
+
+.free-math {
+  display: block;
+  position: relative;
+  margin: 1.35em 0;
+  padding: 18px 22px 14px;
+  border-radius: 11px;
+  border: 1.5px solid transparent;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  user-select: none;
+  cursor: pointer;
+  clear: both;
+  transition: border-color .14s, background .14s, box-shadow .14s;
+}
+.free-math:hover {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+}
+.free-math.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.free-math-render {
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  padding: 2px 0;
+}
+.free-math[data-align="left"] .free-math-render {
+  text-align: left;
+  padding-left: 8px;
+}
+.free-math-render .katex-display { margin: 0; }
+.free-math-render .katex { font-size: 1.18em; }
+.free-math-caption {
+  margin-top: 8px;
+  text-align: center;
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--muted);
+  outline: none;
+  user-select: text;
+  min-height: 15px;
+}
+.free-math[data-align="left"] .free-math-caption { text-align: left; padding-left: 8px; }
+.free-math-caption:empty::before { content: "点击添加公式说明或编号（如：吉布斯自由能方程）…"; opacity: 0; }
+.free-math:hover .free-math-caption:empty::before,
+.free-math.selected .free-math-caption:empty::before { opacity: .62; }
+.math-empty { color: var(--faint); font-style: italic; font-size: 13px; }
+
+/* ---------- 可视化实时公式编辑器浮窗 ---------- */
+.math-composer {
+  position: fixed;
+  z-index: 92;
+  width: min(478px, calc(100vw - 24px));
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 15px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.mc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 11px;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--line);
+}
+.mc-mode-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2.5px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.mc-mode-seg button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 3.5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.mc-mode-seg button.active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .07);
+}
+.mc-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mc-status {
+  font-size: 11px;
+  color: var(--faint);
+}
+.mc-ico-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.mc-ico-btn:hover { background: var(--hover); color: var(--ink); }
+.mc-ico-btn.danger:hover { color: var(--danger); }
+
+.mc-preview {
+  min-height: 76px;
+  max-height: 140px;
+  overflow: auto;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  transition: opacity .15s;
+}
+.mc-preview.is-typing-incomplete { opacity: .62; }
+.mc-preview .katex { font-size: 1.24em; }
+.math-placeholder-preview {
+  font-size: 12.5px;
+  color: var(--faint);
+}
+
+.mc-symbols {
+  padding: 8px 11px 9px;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--line);
+}
+.mc-sym-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+.ms-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+.ms-tab:hover { background: var(--hover); color: var(--ink); }
+.ms-tab.active {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+}
+.mc-sym-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ms-btn {
+  min-width: 34px;
+  height: 27px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-family: var(--serif);
+  transition: border-color .12s, background .12s, transform .1s;
+}
+.ms-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.ms-btn:active { transform: scale(.95); }
+
+.mc-input-wrap {
+  padding: 10px 11px 6px;
+  background: var(--surface);
+}
+.mc-textarea {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  padding: 8px 10px;
+  outline: none;
+  resize: vertical;
+}
+.mc-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.mc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px 10px;
+  background: var(--surface);
+}
+.mc-hint {
+  font-size: 11px;
+  color: var(--faint);
+}
+.mc-foot-btns {
+  display: flex;
+  gap: 6px;
+}
+.mc-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+}
+.mc-btn:hover { background: var(--hover); }
+.mc-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.mc-btn.primary:hover { filter: brightness(1.07); }
 #appearance-popover { min-width: 274px; }
 
 .font-grid {

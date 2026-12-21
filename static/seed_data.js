@@ -73,6 +73,14 @@
     return `<span class="k-link" data-target-id="${targetId}" contenteditable="false">${label}</span>`;
   }
 
+  function imath(latex) {
+    return `<span class="math-inline" data-latex="${latex.replace(/"/g, "&quot;")}" contenteditable="false">${latex}</span>`;
+  }
+
+  function bmath(latex, caption = "") {
+    return `<figure class="free-math" data-latex="${latex.replace(/"/g, "&quot;")}" data-align="center" contenteditable="false"><div class="free-math-render"></div><figcaption class="free-math-caption" contenteditable="true">${caption}</figcaption></figure>`;
+  }
+
   const SEED_DOCUMENTS = [
     {
       id: "n-first-principles",
@@ -94,7 +102,8 @@
           <figcaption class="free-figcaption" contenteditable="true">${PRESET_IMAGES[0].caption}</figcaption>
         </figure>
         <h2>二、反应能否自发进行</h2>
-        <p>动态化学反应归结为两个清晰的问题：终态是否更低，以及途中的山峰是否太高。前者由${klink("n-pes", "吉布斯自由能 ΔG = ΔH − TΔS")}决定，它把能量趋低与${klink("n-entropy", "熵增趋势")}统一在一张账单里；后者由过渡态能垒决定。</p>
+        <p>动态化学反应归结为两个清晰的问题：终态是否更低，以及途中的山峰是否太高。前者由${klink("n-pes", "吉布斯自由能")}判据 ${imath("\\Delta G < 0")} 决定，它把能量趋低（焓变 ${imath("\\Delta H")}）与${klink("n-entropy", "熵增趋势")}统一在一张热力学账单里；后者由过渡态活化能垒 ${imath("E_a")} 决定。</p>
+        ${bmath("\\Delta G = \\Delta H - T\\Delta S", "式 (1)：吉布斯自由能判据——点击公式可随时编辑或切换对齐方式")}
         <div class="free-table-wrap">
           <table class="free-table">
             <thead>
@@ -142,7 +151,8 @@
       title: "势能面与自由能范式",
       updatedAt: Date.now() - 1000 * 60 * 32,
       content: `
-        <p>在零温力学图景中，系统沿着${klink("n-gradient", "势能面的负梯度")}滑向能量极小值；而在有温度的真实世界里，粒子热运动推动体系探索更多微观状态，因此演化方向由自由能 <strong>G = H − TS</strong> 共同决定。</p>
+        <p>在零温力学图景中，系统沿着${klink("n-gradient", "势能面的负梯度")} ${imath("-\\nabla V(\\mathbf{r})")} 滑向能量极小值；而在温度 ${imath("T > 0")} 的真实世界里，粒子热运动推动体系探索更多微观状态，因此演化方向由自由能决定：</p>
+        ${bmath("G = H - TS, \\qquad S = k_B \\ln \\Omega", "自由能与玻尔兹曼熵关系")}
         <p>这套范式直接支撑了${klink("n-first-principles", "化学键与反应自发性的推导")}，并与计算科学里的${klink("n-entropy", "香农信息熵")}共享同一套对数统计结构。</p>
       `
     },

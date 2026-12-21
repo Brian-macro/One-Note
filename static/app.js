@@ -80,6 +80,7 @@
   };
 
   let editor = null;
+  let mathComposer = null;
   let miniGraph = null;
   let fullGraph = null;
   let saveTimer = null;
@@ -750,6 +751,7 @@
     refBody.innerHTML = refDoc.content;
     refBody.querySelectorAll(".resize-handle, .size-badge").forEach((n) => n.remove());
     refBody.querySelectorAll("[contenteditable]").forEach((n) => n.setAttribute("contenteditable", "false"));
+    if (window.MathEngine) window.MathEngine.renderAllIn(refBody);
     refBody.querySelectorAll(".k-link").forEach((el) => {
       el.addEventListener("click", () => {
         const tid = el.getAttribute("data-target-id");
@@ -834,6 +836,7 @@
     bodyEl.innerHTML = doc.content;
     bodyEl.querySelectorAll(".resize-handle, .size-badge").forEach((n) => n.remove());
     bodyEl.querySelectorAll("[contenteditable]").forEach((n) => n.setAttribute("contenteditable", "false"));
+    if (window.MathEngine) window.MathEngine.renderAllIn(bodyEl);
     bodyEl.querySelectorAll(".k-link").forEach((innerLink) => {
       innerLink.addEventListener("click", (e) => {
         e.preventDefault();
@@ -1406,7 +1409,17 @@
     togglePop("btn-text-color", "color-popover");
     togglePop("btn-insert-image", "image-popover");
     togglePop("btn-insert-table", "table-popover");
+    togglePop("btn-insert-math", "math-popover");
     togglePop("btn-appearance", "appearance-popover");
+
+    document.querySelectorAll("[data-insert-math]").forEach((btn) => {
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.insertMath;
+        closeAllPopovers();
+        editor.openMathComposerAtSelection(mode);
+      });
+    });
 
     document.getElementById("btn-insert-link").addEventListener("mousedown", (e) => e.preventDefault());
     document.getElementById("btn-insert-link").addEventListener("click", () => {
@@ -1600,8 +1613,11 @@
       if (!e.target.closest("#link-action-bar") && !e.target.closest(".k-link")) {
         closeLinkActionBar();
       }
-      if (!e.target.closest("#editor-body") && !e.target.closest("#image-toolbar") && !e.target.closest("#table-toolbar")) {
+      if (!e.target.closest("#editor-body") && !e.target.closest("#image-toolbar") && !e.target.closest("#table-toolbar") && !e.target.closest("#math-toolbar") && !e.target.closest("#math-composer")) {
         if (editor) editor.clearSelectionOverlays();
+      }
+      if (mathComposer && mathComposer.isOpen() && !e.target.closest("#math-composer") && !e.target.closest(".math-inline") && !e.target.closest("figure.free-math") && !e.target.closest("#math-toolbar") && !e.target.closest("#math-popover") && !e.target.closest("[data-bubble-cmd='math']")) {
+        mathComposer.close(true);
       }
     });
 
@@ -1613,6 +1629,7 @@
         closeAllPopovers();
         closeLinkPicker();
         closeLinkActionBar();
+        if (mathComposer && mathComposer.isOpen()) mathComposer.close(true);
         document.getElementById("graph-settings-panel").hidden = true;
         document.getElementById("full-graph-modal").hidden = true;
         if (state.layout === "focus") setLayout("book");
@@ -1632,6 +1649,7 @@
     initTableGridPicker();
     initColorAndFontPopovers();
     initGraphSettingsBindings();
+    mathComposer = new window.MathEngine.MathComposer();
 
     editor = new window.NotesEditor({
       editorEl: document.getElementById("editor-body"),
@@ -1655,6 +1673,7 @@
         const saved = await api.uploadAssetFile(file);
         return saved && saved.url ? saved.url : null;
       },
+      onOpenMathComposer: (opts) => mathComposer && mathComposer.open(opts),
       onOpenLinkPicker: (ctx) => openLinkPicker(ctx),
       onLinkClick: (linkEl) => openLinkActionBar(linkEl),
       onLinkHoverEnter: (linkEl) => scheduleShowHoverPreview(linkEl),

@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>One Note</title>
+  <link rel="stylesheet" href="vendor/katex/katex.min.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -252,6 +253,25 @@
                 <div id="table-grid-picker" class="table-grid-picker"></div>
               </div>
             </div>
+
+            <!-- 数学公式（行内公式 / 独立公式块） -->
+            <div class="popover-anchor">
+              <button id="btn-insert-math" class="fb-btn" title="插入数学公式（也支持输入 $公式$ 或 $$ 直接触发）">
+                <svg class="ti" viewBox="0 0 24 24"><path d="M18 5H6l6.5 7L6 19h12"/></svg>
+                <span>公式</span>
+              </button>
+              <div id="math-popover" class="pop-card math-menu-pop" hidden>
+                <div class="pop-lbl">插入数学公式</div>
+                <button class="pop-row-btn" data-insert-math="inline">
+                  <span class="math-menu-icon">x²</span>
+                  <span class="math-menu-info"><strong>行内公式</strong><small>嵌入段落中 · Ctrl+M 或 $…$</small></span>
+                </button>
+                <button class="pop-row-btn" data-insert-math="block">
+                  <span class="math-menu-icon">∑</span>
+                  <span class="math-menu-info"><strong>独立公式块</strong><small>置于段落间 · Ctrl+Shift+M 或 $$</small></span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div class="fb-spacer"></div>
@@ -378,6 +398,7 @@
       <button data-bubble-cmd="italic" title="斜体"><i>I</i></button>
       <button data-bubble-cmd="wavy" title="波浪重点线"><span class="cap-wavy">U</span></button>
       <button data-bubble-cmd="highlight" title="荧光高亮">高亮</button>
+      <button data-bubble-cmd="math" title="转为行内数学公式 (Ctrl+M)">∑ 公式</button>
       <span class="cap-sep"></span>
       <button data-bubble-size="-2" title="缩小选中文字字号">A−</button>
       <button data-bubble-size="+2" title="放大选中文字字号">A+</button>
@@ -486,8 +507,63 @@
     </div>
   </div>
 
+  <!-- 独立公式块选中后的深色磨砂胶囊 -->
+  <div id="math-toolbar" class="capsule" hidden>
+    <div class="cap-actions">
+      <button data-math-act="edit" class="cap-accent">编辑公式</button>
+      <span class="cap-sep"></span>
+      <button data-math-align="center">居中</button>
+      <button data-math-align="left">居左</button>
+      <span class="cap-sep"></span>
+      <button data-math-act="copy">复制 LaTeX</button>
+      <button data-math-act="delete" class="cap-danger">删除</button>
+    </div>
+  </div>
+
+  <!-- 可视化实时预览数学公式编辑器 -->
+  <div id="math-composer" class="math-composer" hidden>
+    <div class="mc-head">
+      <div class="mc-mode-seg">
+        <button data-math-mode="inline" class="active">行内公式</button>
+        <button data-math-mode="block">独立公式块</button>
+      </div>
+      <div class="mc-head-right">
+        <span id="math-preview-status" class="mc-status"></span>
+        <button id="btn-math-delete" class="mc-ico-btn danger" title="删除公式" hidden>删除</button>
+        <button id="btn-math-close" class="mc-ico-btn" title="关闭 (Esc)">✕</button>
+      </div>
+    </div>
+
+    <div id="math-preview-stage" class="mc-preview"></div>
+
+    <div class="mc-symbols">
+      <div id="math-sym-tabs" class="mc-sym-tabs"></div>
+      <div id="math-sym-grid" class="mc-sym-grid"></div>
+    </div>
+
+    <div class="mc-input-wrap">
+      <textarea
+        id="math-latex-input"
+        class="mc-textarea"
+        rows="2"
+        placeholder="输入公式（如 \Delta G = \Delta H - T\Delta S），或直接点击上方符号模板…"
+        spellcheck="false"
+      ></textarea>
+    </div>
+
+    <div class="mc-foot">
+      <span id="math-shortcut-hint" class="mc-hint">Enter 完成 · Shift+Enter 换行 · Tab 跳出括号</span>
+      <div class="mc-foot-btns">
+        <button id="btn-math-cancel" class="mc-btn">取消</button>
+        <button id="btn-math-confirm" class="mc-btn primary">完成</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
 
+  <script src="vendor/katex/katex.min.js"></script>
+  <script src="math_engine.js"></script>
   <script src="seed_data.js"></script>
   <script src="api.js"></script>
   <script src="graph_engine.js"></script>

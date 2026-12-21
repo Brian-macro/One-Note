@@ -76,8 +76,13 @@ class TestNotesBackend(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(fetched, png_stub)
 
-        # Attach asset to note & update
-        updated_html = link_html + f'<figure class="free-figure"><img src="{asset1["url"]}" alt="图1"/><figcaption>图注</figcaption></figure>'
+        # Attach asset + inline math + block math to note & update
+        updated_html = (
+            link_html
+            + '<p>能量判据 <span class="math-inline" data-latex="\\Delta G &lt; 0">ΔG&lt;0</span>。</p>'
+            + '<figure class="free-math" data-latex="G = H - TS"><div class="free-math-render"></div><figcaption class="free-math-caption">自由能公式</figcaption></figure>'
+            + f'<figure class="free-figure"><img src="{asset1["url"]}" alt="图1"/><figcaption>图注</figcaption></figure>'
+        )
         _, updated = self._req("PATCH", f"/api/notes/{n1['id']}", {"content": updated_html})
         self.assertIn(asset1["url"], updated["content"])
 
@@ -86,7 +91,7 @@ class TestNotesBackend(unittest.TestCase):
         self.assertEqual(saved_settings["theme"], "dark")
         self.assertEqual(saved_settings["customBaseSize"], 18)
 
-        # 6. Export Markdown Zip preserves nested folders, [[WikiLinks]], and assets/
+        # 6. Export Markdown Zip preserves nested folders, [[WikiLinks]], inline/block math, and assets/
         status, zbytes = self._req("GET", "/api/export/markdown.zip")
         self.assertEqual(status, 200)
         with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
@@ -97,6 +102,8 @@ class TestNotesBackend(unittest.TestCase):
             md = zf.read("化学/原子/共价键.md").decode("utf-8")
             self.assertIn("#化学 #原子", md)
             self.assertIn("[[势能面]]", md)
+            self.assertIn("$\\Delta G < 0$", md)
+            self.assertIn("$$\nG = H - TS\n$$", md)
             self.assertIn(f"assets/{asset1['filename']}", md)
 
         # 7. Export JSON

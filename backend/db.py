@@ -91,25 +91,49 @@ class _LinkAndTextExtractor(HTMLParser):
         self.links: list[dict[str, str]] = []
         self._block_buf: list[str] = []
         self._in_block = 0
+        self._skip_depth = 0
         self._active_link: dict[str, str] | None = None
         self._block_links: list[dict[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs}
+        classes = attr_map.get("class", "").split()
+
+        if self._skip_depth > 0:
+            self._skip_depth += 1
+            return
+
+        if ("math-inline" in classes or "free-math-render" in classes) and tag in ("span", "div"):
+            latex = attr_map.get("data-latex", "").strip()
+            if latex:
+                if self._in_block > 0:
+                    self._block_buf.append(latex)
+                else:
+                    self.text_parts.append(latex)
+            self._skip_depth = 1
+            return
+
+        if tag == "figure" and "free-math" in classes:
+            latex = attr_map.get("data-latex", "").strip()
+            if latex:
+                self.text_parts.append(latex)
+
         if tag in self.BLOCK_TAGS:
             if self._in_block == 0:
                 self._block_buf = []
                 self._block_links = []
             self._in_block += 1
         if tag == "span":
-            classes = attr_map.get("class", "").split()
             target_id = attr_map.get("data-target-id", "").strip()
             if "k-link" in classes and target_id:
                 self._active_link = {"target_id": target_id, "label": "", "snippet": ""}
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
+        if self._skip_depth > 0:
+            self._skip_depth -= 1
+            return
         if tag == "span" and self._active_link is not None:
             self._active_link["label"] = self._active_link["label"].strip()
             self._block_links.append(self._active_link)
@@ -128,6 +152,8 @@ class _LinkAndTextExtractor(HTMLParser):
                 self._block_links = []
 
     def handle_data(self, data: str) -> None:
+        if self._skip_depth > 0:
+            return
         if self._in_block > 0:
             self._block_buf.append(data)
         else:
@@ -162,6 +188,30 @@ def html_to_markdown(content: str, title_by_id: dict[str, str]) -> str:
     s = re.sub(
         r'<span[^>]*class="[^"]*\bk-link\b[^"]*"[^>]*data-target-id="([^"]+)"[^>]*>(.*?)</span>',
         repl_klink,
+        s,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+    def repl_block_math(m: re.Match[str]) -> str:
+        block = m.group(0)
+        latex_m = re.search(r'data-latex="([^"]*)"', block, re.IGNORECASE)
+        cap_m = re.search(r"<figcaption[^>]*>(.*?)</figcaption>", block, re.IGNORECASE | re.DOTALL)
+        latex = html.unescape(latex_m.group(1)).strip() if latex_m else ""
+        cap = re.sub(r"<[^>]+>", "", cap_m.group(1)).strip() if cap_m else ""
+        out = f"\n$$\n{latex}\n$$\n"
+        if cap:
+            out += f"*{cap}*\n"
+        return out + "\n"
+
+    s = re.sub(r'<figure[^>]*class="[^"]*\bfree-math\b[^"]*"[^>]*>.*?</figure>', repl_block_math, s, flags=re.IGNORECASE | re.DOTALL)
+
+    def repl_inline_math(m: re.Match[str]) -> str:
+        latex = html.unescape(m.group(1)).strip()
+        return f"${latex}$"
+
+    s = re.sub(
+        r'<span[^>]*class="[^"]*\bmath-inline\b[^"]*"[^>]*data-latex="([^"]*)"[^>]*>.*?</span>',
+        repl_inline_math,
         s,
         flags=re.IGNORECASE | re.DOTALL,
     )

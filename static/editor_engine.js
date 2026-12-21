@@ -20,14 +20,17 @@
       this.selectionBubble = document.getElementById("selection-bubble");
       this.imageToolbar = document.getElementById("image-toolbar");
       this.tableToolbar = document.getElementById("table-toolbar");
+      this.mathToolbar = document.getElementById("math-toolbar");
       this.blockTypeLabel = document.getElementById("block-type-label");
 
       this.selectedFigure = null;
+      this.selectedMathBlock = null;
       this.activeCell = null;
       this.savedRange = null;
       this.atTriggerRange = null;
       this.isComposing = false;
       this.resizingState = null;
+      this.onOpenMathComposer = options.onOpenMathComposer || (() => {});
 
       this.bindEvents();
       this.bindToolbars();
@@ -37,12 +40,13 @@
       this.clearSelectionOverlays();
       this.el.innerHTML = html || "<p><br></p>";
       this.ensureFiguresReady();
+      if (global.MathEngine) global.MathEngine.renderAllIn(this.el);
     }
 
     getHtml() {
       const clone = this.el.cloneNode(true);
-      clone.querySelectorAll(".free-figure.selected, .free-figure.resizing").forEach((fig) => {
-        fig.classList.remove("selected", "resizing");
+      clone.querySelectorAll(".free-figure.selected, .free-figure.resizing, .free-math.selected").forEach((el) => {
+        el.classList.remove("selected", "resizing");
       });
       return clone.innerHTML;
     }
@@ -92,6 +96,7 @@
       this.el.addEventListener("input", () => {
         if (this.isComposing) return;
         this.checkAtTrigger();
+        this.checkMathShortcut();
         this.emitChange();
       });
 
@@ -130,6 +135,12 @@
           return;
         }
 
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") {
+          e.preventDefault();
+          this.openMathComposerAtSelection(e.shiftKey ? "block" : "inline");
+          return;
+        }
+
         if (e.key === "Tab") {
           const cell = this.findClosestCell();
           if (cell) {
@@ -144,6 +155,15 @@
           if (!activeEl || !activeEl.classList.contains("free-figcaption")) {
             e.preventDefault();
             this.removeSelectedFigure();
+          }
+          return;
+        }
+
+        if ((e.key === "Backspace" || e.key === "Delete") && this.selectedMathBlock) {
+          const activeEl = document.activeElement;
+          if (!activeEl || !activeEl.classList.contains("free-math-caption")) {
+            e.preventDefault();
+            this.removeSelectedMathBlock();
           }
         }
       });
@@ -163,14 +183,37 @@
           e.preventDefault();
           e.stopPropagation();
           this.selectFigure(null);
+          this.selectMathBlock(null);
           this.hideSelectionBubble();
           this.onLinkClick(link, e);
+          return;
+        }
+
+        const inlineMath = e.target.closest(".math-inline");
+        if (inlineMath) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.selectFigure(null);
+          this.selectMathBlock(null);
+          this.hideSelectionBubble();
+          this.editExistingMathNode(inlineMath, "inline");
+          return;
+        }
+
+        const mathBlock = e.target.closest("figure.free-math");
+        if (mathBlock) {
+          if (!e.target.closest(".free-math-caption")) e.stopPropagation();
+          this.selectFigure(null);
+          this.setActiveCell(null);
+          this.hideSelectionBubble();
+          this.selectMathBlock(mathBlock);
           return;
         }
 
         const figure = e.target.closest(".free-figure");
         if (figure) {
           if (!e.target.closest(".free-figcaption")) e.stopPropagation();
+          this.selectMathBlock(null);
           this.selectFigure(figure);
           this.setActiveCell(null);
           this.hideSelectionBubble();
@@ -178,12 +221,22 @@
         }
 
         this.selectFigure(null);
+        this.selectMathBlock(null);
 
         const cell = e.target.closest("td, th");
         if (cell && this.el.contains(cell)) {
           this.setActiveCell(cell);
         } else {
           this.setActiveCell(null);
+        }
+      });
+
+      this.el.addEventListener("dblclick", (e) => {
+        const mathBlock = e.target.closest("figure.free-math");
+        if (mathBlock && !e.target.closest(".free-math-caption")) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.editExistingMathNode(mathBlock, "block");
         }
       });
 
@@ -210,6 +263,7 @@
       if (pane) {
         pane.addEventListener("scroll", () => {
           if (this.selectedFigure) this.positionImageToolbar(this.selectedFigure);
+          if (this.selectedMathBlock) this.positionMathToolbar(this.selectedMathBlock);
           if (this.activeCell) this.positionTableToolbar(this.activeCell);
           this.hideSelectionBubble();
         });
@@ -239,6 +293,8 @@
           const cmd = btn.dataset.bubbleCmd;
           if (cmd === "link") {
             this.triggerLinkPickerFromSelection();
+          } else if (cmd === "math") {
+            this.openMathComposerAtSelection("inline");
           } else if (cmd === "wavy") {
             this.applyLineStyle("wavy-red");
             this.hideSelectionBubble();
@@ -299,6 +355,32 @@
       this.tableToolbar.querySelectorAll("button[data-tbl-action]").forEach((btn) => {
         btn.addEventListener("click", () => this.handleTableAction(btn.dataset.tblAction));
       });
+
+      if (this.mathToolbar) {
+        this.mathToolbar.addEventListener("mousedown", (e) => e.preventDefault());
+        this.mathToolbar.querySelectorAll("button[data-math-align]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            if (!this.selectedMathBlock) return;
+            this.selectedMathBlock.setAttribute("data-align", btn.dataset.mathAlign);
+            this.syncMathToolbarState();
+            this.emitChange();
+          });
+        });
+        this.mathToolbar.querySelectorAll("button[data-math-act]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            if (!this.selectedMathBlock) return;
+            const act = btn.dataset.mathAct;
+            if (act === "edit") {
+              this.editExistingMathNode(this.selectedMathBlock, "block");
+            } else if (act === "copy") {
+              const latex = this.selectedMathBlock.getAttribute("data-latex") || "";
+              if (navigator.clipboard) navigator.clipboard.writeText(latex).catch(() => {});
+            } else if (act === "delete") {
+              this.removeSelectedMathBlock();
+            }
+          });
+        });
+      }
     }
 
     execInlineCommand(cmd) {
@@ -508,7 +590,7 @@
         return;
       }
       const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
-      if (startEl && startEl.closest(".free-figure")) {
+      if (startEl && startEl.closest(".free-figure, .free-math")) {
         this.hideSelectionBubble();
         return;
       }
@@ -908,8 +990,247 @@
       }
     }
 
+    /* ---------------- 数学公式（行内 + 独立公式块 + $...$/$$ 瞬转） ---------------- */
+
+    checkMathShortcut() {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      if (range.startContainer.nodeType !== 3) return;
+      const textNode = range.startContainer;
+      if (textNode.parentElement && textNode.parentElement.closest(".k-link, .math-inline, .free-figure, .free-math")) return;
+
+      const offset = range.startOffset;
+      const before = textNode.textContent.slice(0, offset);
+
+      // 输入 $$ 直接唤起独立公式块编辑器（并删掉 $$，不留源码）
+      if (before.trim() === "$$" && before.endsWith("$$")) {
+        const delRange = document.createRange();
+        delRange.setStart(textNode, offset - 2);
+        delRange.setEnd(textNode, offset);
+        const rect = delRange.getBoundingClientRect();
+        delRange.deleteContents();
+        this.savedRange = sel.getRangeAt(0).cloneRange();
+        this.openMathComposerAtSelection("block", "", rect);
+        return;
+      }
+
+      // 输入 $表达式$ 自动原地渲染成干净的行内公式（例如 $E=mc^2$）
+      const m = before.match(/(?:^|[^\\$])\$([^$\n]+)\$$/);
+      if (m && m[1].trim()) {
+        const fullMatch = m[0];
+        const latex = m[1].trim();
+        const dollarSpanLen = latex.length + 2;
+        const startPos = offset - dollarSpanLen;
+        if (startPos >= 0 && textNode.textContent.slice(startPos, offset) === `$${latex}$`) {
+          const repRange = document.createRange();
+          repRange.setStart(textNode, startPos);
+          repRange.setEnd(textNode, offset);
+          this.savedRange = repRange.cloneRange();
+          this.insertInlineMath(latex);
+        }
+      }
+    }
+
+    openMathComposerAtSelection(defaultMode = "inline", presetLatex = null, customRect = null) {
+      const sel = window.getSelection();
+      let range = this.savedRange;
+      if (sel && sel.rangeCount > 0 && this.el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        range = sel.getRangeAt(0).cloneRange();
+        this.savedRange = range;
+      }
+      const selectedText = range && !range.collapsed ? range.toString().trim() : "";
+      let rect = customRect || (range ? range.getBoundingClientRect() : null);
+      if (!rect || (rect.left === 0 && rect.top === 0)) {
+        const er = this.el.getBoundingClientRect();
+        rect = { left: er.left + 80, top: er.top + 80, bottom: er.top + 100 };
+      }
+      this.hideSelectionBubble();
+      this.onOpenMathComposer({
+        mode: defaultMode,
+        latex: presetLatex !== null ? presetLatex : selectedText,
+        rect,
+        isEditing: false,
+        onCommit: (latex, chosenMode) => {
+          if (!latex) return;
+          if (chosenMode === "block") {
+            if (this.savedRange && !this.savedRange.collapsed) {
+              this.restoreRange(this.savedRange);
+              const s = window.getSelection();
+              if (s && s.rangeCount > 0) s.getRangeAt(0).deleteContents();
+            }
+            this.insertBlockMath(latex);
+          } else {
+            this.insertInlineMath(latex);
+          }
+        }
+      });
+    }
+
+    editExistingMathNode(node, currentMode) {
+      const rect = node.getBoundingClientRect();
+      const currentLatex = node.getAttribute("data-latex") || "";
+      const captionText = currentMode === "block"
+        ? (node.querySelector(".free-math-caption") ? node.querySelector(".free-math-caption").textContent : "")
+        : "";
+      this.selectMathBlock(null);
+      this.onOpenMathComposer({
+        mode: currentMode,
+        latex: currentLatex,
+        rect,
+        isEditing: true,
+        onCommit: (nextLatex, nextMode) => {
+          if (!nextLatex) {
+            node.remove();
+            this.emitChange();
+            return;
+          }
+          if (nextMode === currentMode) {
+            node.setAttribute("data-latex", nextLatex);
+            if (currentMode === "inline") {
+              global.MathEngine.renderLatexToElement(nextLatex, node, false);
+            } else {
+              const stage = node.querySelector(".free-math-render");
+              if (stage) global.MathEngine.renderLatexToElement(nextLatex, stage, true);
+            }
+            this.emitChange();
+          } else if (nextMode === "block") {
+            const block = this.createBlockMathElement(nextLatex, captionText);
+            const hostP = node.closest("p, li, blockquote");
+            node.remove();
+            if (hostP && hostP.parentElement === this.el) {
+              hostP.insertAdjacentElement("afterend", block);
+              if (!hostP.textContent.trim() && !hostP.querySelector("img, .k-link, .math-inline")) {
+                hostP.remove();
+              }
+            } else {
+              this.el.appendChild(block);
+            }
+            this.selectMathBlock(block);
+            this.emitChange();
+          } else {
+            const p = document.createElement("p");
+            const span = this.createInlineMathElement(nextLatex);
+            p.appendChild(span);
+            p.appendChild(document.createTextNode("\u200B"));
+            node.replaceWith(p);
+            this.emitChange();
+          }
+        },
+        onDelete: () => {
+          node.remove();
+          this.emitChange();
+        }
+      });
+    }
+
+    createInlineMathElement(latex) {
+      const span = document.createElement("span");
+      span.className = "math-inline";
+      span.setAttribute("data-latex", latex);
+      span.setAttribute("contenteditable", "false");
+      if (global.MathEngine) {
+        global.MathEngine.renderLatexToElement(latex, span, false);
+      } else {
+        span.textContent = latex;
+      }
+      return span;
+    }
+
+    createBlockMathElement(latex, caption = "") {
+      const fig = document.createElement("figure");
+      fig.className = "free-math";
+      fig.setAttribute("data-latex", latex);
+      fig.setAttribute("data-align", "center");
+      fig.setAttribute("contenteditable", "false");
+      fig.innerHTML = `
+        <div class="free-math-render"></div>
+        <figcaption class="free-math-caption" contenteditable="true">${this.escapeHtml(caption)}</figcaption>
+      `;
+      if (global.MathEngine) {
+        global.MathEngine.renderLatexToElement(latex, fig.querySelector(".free-math-render"), true);
+      }
+      return fig;
+    }
+
+    insertInlineMath(latex) {
+      this.restoreRange(this.savedRange);
+      const sel = window.getSelection();
+      let range;
+      if (sel && sel.rangeCount > 0 && this.el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        range = sel.getRangeAt(0);
+      } else {
+        range = document.createRange();
+        range.selectNodeContents(this.el);
+        range.collapse(false);
+      }
+      range.deleteContents();
+      const span = this.createInlineMathElement(latex);
+      const zwsp = document.createTextNode("\u200B");
+      range.insertNode(zwsp);
+      range.insertNode(span);
+
+      const afterRange = document.createRange();
+      afterRange.setStartAfter(zwsp);
+      afterRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(afterRange);
+      this.savedRange = afterRange.cloneRange();
+      this.emitChange();
+    }
+
+    insertBlockMath(latex, caption = "") {
+      const fig = this.createBlockMathElement(latex, caption);
+      this.insertBlockNode(fig);
+      this.selectMathBlock(fig);
+      this.emitChange();
+    }
+
+    selectMathBlock(block) {
+      if (this.selectedMathBlock && this.selectedMathBlock !== block) {
+        this.selectedMathBlock.classList.remove("selected");
+      }
+      this.selectedMathBlock = block;
+      if (block && this.mathToolbar) {
+        block.classList.add("selected");
+        this.positionMathToolbar(block);
+        this.syncMathToolbarState();
+      } else if (this.mathToolbar) {
+        this.mathToolbar.hidden = true;
+      }
+    }
+
+    positionMathToolbar(block) {
+      if (!this.mathToolbar) return;
+      const rect = block.getBoundingClientRect();
+      this.mathToolbar.hidden = false;
+      const tw = this.mathToolbar.offsetWidth;
+      const th = this.mathToolbar.offsetHeight;
+      const left = Math.max(12, Math.min(window.innerWidth - tw - 12, rect.left + rect.width / 2 - tw / 2));
+      const top = Math.max(96, rect.top - th - 10);
+      this.mathToolbar.style.left = `${left}px`;
+      this.mathToolbar.style.top = `${top}px`;
+    }
+
+    syncMathToolbarState() {
+      if (!this.selectedMathBlock || !this.mathToolbar) return;
+      const align = this.selectedMathBlock.getAttribute("data-align") || "center";
+      this.mathToolbar.querySelectorAll("button[data-math-align]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.mathAlign === align);
+      });
+    }
+
+    removeSelectedMathBlock() {
+      if (!this.selectedMathBlock) return;
+      const node = this.selectedMathBlock;
+      this.selectMathBlock(null);
+      node.remove();
+      this.emitChange();
+    }
+
     clearSelectionOverlays() {
       this.selectFigure(null);
+      this.selectMathBlock(null);
       this.setActiveCell(null);
       this.hideSelectionBubble();
     }
