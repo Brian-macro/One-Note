@@ -90,6 +90,260 @@
   let pendingNoteSaveId = null;
   let dirtyNoteIds = new Set();
   const pendingCreates = new Map();
+  let dragState = null;
+  let dragAutoOpenTimer = null;
+  let activeDialogCleanup = null;
+
+  /* ---------------- 应用内精致弹窗系统（零浏览器原生弹窗） ---------------- */
+
+  const DIALOG_ICONS = {
+    folder: `<svg class="ti" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>`,
+    edit: `<svg class="ti" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+    move: `<svg class="ti" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M10 13h6M13.5 10.5L16 13l-2.5 2.5"/></svg>`,
+    trash: `<svg class="ti" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+    reset: `<svg class="ti" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>`
+  };
+
+  function closeActiveDialog() {
+    if (activeDialogCleanup) {
+      const fn = activeDialogCleanup;
+      activeDialogCleanup = null;
+      fn(null);
+    }
+  }
+
+  function isAppDialogOpen() {
+    const bd = document.getElementById("app-dialog-backdrop");
+    return Boolean(bd && !bd.hidden);
+  }
+
+  function openConfirmDialog({ title, desc = "", icon = "trash", confirmText = "确定", cancelText = "取消", danger = false }) {
+    closeActiveDialog();
+    return new Promise((resolve) => {
+      const backdrop = document.getElementById("app-dialog-backdrop");
+      const iconEl = document.getElementById("dlg-icon");
+      const titleEl = document.getElementById("dlg-title");
+      const descEl = document.getElementById("dlg-desc");
+      const bodyEl = document.getElementById("dlg-body");
+      const btnCancel = document.getElementById("dlg-cancel");
+      const btnConfirm = document.getElementById("dlg-confirm");
+      const btnClose = document.getElementById("dlg-close");
+
+      iconEl.innerHTML = DIALOG_ICONS[icon] || DIALOG_ICONS.trash;
+      iconEl.className = `dlg-icon${danger ? " danger" : ""}`;
+      titleEl.textContent = title;
+      descEl.textContent = desc;
+      descEl.hidden = !desc;
+      bodyEl.innerHTML = "";
+      bodyEl.hidden = true;
+      btnCancel.textContent = cancelText;
+      btnConfirm.textContent = confirmText;
+      btnConfirm.className = `dlg-btn ${danger ? "danger" : "primary"}`;
+      btnConfirm.hidden = false;
+
+      const finish = (val) => {
+        backdrop.hidden = true;
+        btnCancel.onclick = null;
+        btnConfirm.onclick = null;
+        btnClose.onclick = null;
+        backdrop.onmousedown = null;
+        document.removeEventListener("keydown", onKey, true);
+        activeDialogCleanup = null;
+        resolve(Boolean(val));
+      };
+
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
+        } else if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(true);
+        }
+      };
+
+      activeDialogCleanup = () => finish(false);
+      btnCancel.onclick = () => finish(false);
+      btnClose.onclick = () => finish(false);
+      btnConfirm.onclick = () => finish(true);
+      backdrop.onmousedown = (e) => {
+        if (e.target === backdrop) finish(false);
+      };
+      document.addEventListener("keydown", onKey, true);
+      backdrop.hidden = false;
+      setTimeout(() => btnConfirm.focus(), 10);
+    });
+  }
+
+  function openInputDialog({ title, desc = "", icon = "folder", value = "", placeholder = "", confirmText = "确定", cancelText = "取消" }) {
+    closeActiveDialog();
+    return new Promise((resolve) => {
+      const backdrop = document.getElementById("app-dialog-backdrop");
+      const iconEl = document.getElementById("dlg-icon");
+      const titleEl = document.getElementById("dlg-title");
+      const descEl = document.getElementById("dlg-desc");
+      const bodyEl = document.getElementById("dlg-body");
+      const btnCancel = document.getElementById("dlg-cancel");
+      const btnConfirm = document.getElementById("dlg-confirm");
+      const btnClose = document.getElementById("dlg-close");
+
+      iconEl.innerHTML = DIALOG_ICONS[icon] || DIALOG_ICONS.folder;
+      iconEl.className = "dlg-icon";
+      titleEl.textContent = title;
+      descEl.textContent = desc;
+      descEl.hidden = !desc;
+      bodyEl.innerHTML = `<input id="dlg-input" class="dlg-input" type="text" autocomplete="off" />`;
+      bodyEl.hidden = false;
+      const input = document.getElementById("dlg-input");
+      input.value = value || "";
+      input.placeholder = placeholder || "";
+      btnCancel.textContent = cancelText;
+      btnConfirm.textContent = confirmText;
+      btnConfirm.className = "dlg-btn primary";
+      btnConfirm.hidden = false;
+
+      const finish = (val) => {
+        backdrop.hidden = true;
+        btnCancel.onclick = null;
+        btnConfirm.onclick = null;
+        btnClose.onclick = null;
+        backdrop.onmousedown = null;
+        document.removeEventListener("keydown", onKey, true);
+        activeDialogCleanup = null;
+        resolve(val);
+      };
+
+      const submit = () => {
+        const trimmed = input.value.trim();
+        if (!trimmed) {
+          input.focus();
+          return;
+        }
+        finish(trimmed);
+      };
+
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(null);
+        } else if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          submit();
+        }
+      };
+
+      activeDialogCleanup = () => finish(null);
+      btnCancel.onclick = () => finish(null);
+      btnClose.onclick = () => finish(null);
+      btnConfirm.onclick = submit;
+      backdrop.onmousedown = (e) => {
+        if (e.target === backdrop) finish(null);
+      };
+      document.addEventListener("keydown", onKey, true);
+      backdrop.hidden = false;
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 15);
+    });
+  }
+
+  function openFolderPickerDialog({ title, desc = "", currentFolderId = null }) {
+    closeActiveDialog();
+    return new Promise((resolve) => {
+      const backdrop = document.getElementById("app-dialog-backdrop");
+      const iconEl = document.getElementById("dlg-icon");
+      const titleEl = document.getElementById("dlg-title");
+      const descEl = document.getElementById("dlg-desc");
+      const bodyEl = document.getElementById("dlg-body");
+      const btnCancel = document.getElementById("dlg-cancel");
+      const btnConfirm = document.getElementById("dlg-confirm");
+      const btnClose = document.getElementById("dlg-close");
+
+      iconEl.innerHTML = DIALOG_ICONS.move;
+      iconEl.className = "dlg-icon";
+      titleEl.textContent = title;
+      descEl.textContent = desc;
+      descEl.hidden = !desc;
+
+      // Flatten nested folders in tree order with depth
+      const flat = [];
+      const walk = (parentId, depth) => {
+        for (const f of state.folders.filter((x) => (x.parentId || null) === parentId)) {
+          flat.push({ folder: f, depth });
+          walk(f.id, depth + 1);
+        }
+      };
+      walk(null, 0);
+
+      let selectedId = currentFolderId || (flat[0] ? flat[0].folder.id : null);
+      bodyEl.innerHTML = `<div class="dlg-folder-list">${
+        flat
+          .map(({ folder, depth }) => {
+            const isCur = folder.id === currentFolderId;
+            const isSel = folder.id === selectedId;
+            return `
+              <button type="button" class="dlg-folder-item ${isSel ? "selected" : ""}" data-pick-folder="${folder.id}" style="padding-left:${10 + depth * 18}px">
+                <svg class="ti xs" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+                <span class="dlg-folder-item-name">${escapeHtml(folder.name)}</span>
+                ${isCur ? `<span class="dlg-folder-badge">当前</span>` : ""}
+              </button>
+            `;
+          })
+          .join("") || `<div class="empty-note">暂无可用文件夹</div>`
+      }</div>`;
+      bodyEl.hidden = false;
+      btnCancel.textContent = "取消";
+      btnConfirm.textContent = "移动到这里";
+      btnConfirm.className = "dlg-btn primary";
+      btnConfirm.hidden = flat.length === 0;
+
+      const finish = (val) => {
+        backdrop.hidden = true;
+        btnCancel.onclick = null;
+        btnConfirm.onclick = null;
+        btnClose.onclick = null;
+        backdrop.onmousedown = null;
+        document.removeEventListener("keydown", onKey, true);
+        activeDialogCleanup = null;
+        resolve(val);
+      };
+
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(null);
+        } else if (e.key === "Enter" && !e.isComposing && selectedId) {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(selectedId);
+        }
+      };
+
+      bodyEl.querySelectorAll("[data-pick-folder]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedId = btn.dataset.pickFolder;
+          bodyEl.querySelectorAll("[data-pick-folder]").forEach((b) => b.classList.toggle("selected", b === btn));
+        });
+        btn.addEventListener("dblclick", () => finish(btn.dataset.pickFolder));
+      });
+
+      activeDialogCleanup = () => finish(null);
+      btnCancel.onclick = () => finish(null);
+      btnClose.onclick = () => finish(null);
+      btnConfirm.onclick = () => finish(selectedId);
+      backdrop.onmousedown = (e) => {
+        if (e.target === backdrop) finish(null);
+      };
+      document.addEventListener("keydown", onKey, true);
+      backdrop.hidden = false;
+    });
+  }
 
   /* ---------------- 文件夹层级路径与自动标签派生 ---------------- */
 
@@ -474,7 +728,7 @@
         .map((doc) => {
           const active = doc.id === state.activeDocId ? "active" : "";
           return `
-            <div class="note-row ${active}" data-doc-id="${doc.id}">
+            <div class="note-row ${active}" data-doc-id="${doc.id}" draggable="true">
               <svg class="ti xs note-row-ico" viewBox="0 0 24 24"><path d="M6 4h8l4 4v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><polyline points="14 4 14 8 18 8"/></svg>
               <span class="note-row-title">${escapeHtml(doc.title || "无标题笔记")}</span>
               <span class="row-actions">
@@ -491,7 +745,7 @@
       const isOpen = folder.open || Boolean(q);
       html += `
         <div class="folder-block ${isOpen ? "" : "closed"}" data-folder-id="${folder.id}">
-          <div class="folder-row" data-toggle-folder="${folder.id}">
+          <div class="folder-row" data-toggle-folder="${folder.id}" draggable="true">
             <svg class="ti folder-chev" viewBox="0 0 24 24"><polyline points="7 10 12 15 17 10"/></svg>
             <span class="folder-name">${escapeHtml(folder.name)}</span>
             <span class="folder-count">${totalCount}</span>
@@ -529,7 +783,7 @@
       .map((doc) => {
         const active = doc.id === state.activeDocId ? "active" : "";
         return `
-          <div class="note-row ${active}" data-doc-id="${doc.id}">
+          <div class="note-row ${active}" data-doc-id="${doc.id}" draggable="true">
             <svg class="ti xs note-row-ico" viewBox="0 0 24 24"><path d="M6 4h8l4 4v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><polyline points="14 4 14 8 18 8"/></svg>
             <span class="note-row-title">${escapeHtml(doc.title || "无标题笔记")}</span>
             <span class="row-actions">
@@ -542,8 +796,9 @@
       })
       .join("");
 
+    const rootDropHtml = `<div id="tree-root-dropzone" class="tree-root-dropzone" hidden>↑ 拖放到此处移至顶层目录</div>`;
     const combined = treeHtml + orphanHtml;
-    treeEl.innerHTML = combined || `<div class="empty-note">${q ? "未找到匹配的笔记" : "暂无文件夹，点击上方新建"}</div>`;
+    treeEl.innerHTML = combined ? `${rootDropHtml}${combined}` : `<div class="empty-note">${q ? "未找到匹配的笔记" : "暂无文件夹，点击上方新建"}</div>`;
     document.getElementById("stats-summary").textContent = `${state.docs.length} 笔记 · ${graphData.edges.length} 连接`;
 
     treeEl.querySelectorAll("[data-toggle-folder]").forEach((row) => {
@@ -605,6 +860,271 @@
         openDocument(row.dataset.docId, { clearHistory: true });
       });
     });
+
+    bindFileTreeDragAndDrop(treeEl);
+  }
+
+  function clearTreeDragVisuals(treeEl) {
+    clearTimeout(dragAutoOpenTimer);
+    dragAutoOpenTimer = null;
+    if (!treeEl) return;
+    treeEl.querySelectorAll(".drop-target, .drop-into, .drop-before, .drop-after, .dragging").forEach((el) => {
+      el.classList.remove("drop-target", "drop-into", "drop-before", "drop-after", "dragging");
+    });
+    const rootDz = treeEl.querySelector("#tree-root-dropzone");
+    if (rootDz) {
+      rootDz.classList.remove("active");
+      rootDz.hidden = true;
+    }
+  }
+
+  function moveDocToFolderAndPosition(docId, targetFolderId, anchorDocId = null, insertAfter = false) {
+    const docIdx = state.docs.findIndex((d) => d.id === docId);
+    if (docIdx === -1) return;
+    const doc = state.docs[docIdx];
+    const folderChanged = doc.folderId !== targetFolderId;
+    doc.folderId = targetFolderId;
+
+    if (anchorDocId && anchorDocId !== docId) {
+      const [moved] = state.docs.splice(docIdx, 1);
+      let targetIdx = state.docs.findIndex((d) => d.id === anchorDocId);
+      if (targetIdx !== -1) {
+        if (insertAfter) targetIdx += 1;
+        state.docs.splice(targetIdx, 0, moved);
+      } else {
+        state.docs.push(moved);
+      }
+    }
+
+    if (targetFolderId) {
+      getFolderPath(targetFolderId).forEach((f) => {
+        f.open = true;
+        if (api.enabled) api.updateFolder(f.id, { open: true }).catch(() => {});
+      });
+    }
+
+    if (api.enabled) {
+      api.updateNote(doc.id, { folderId: doc.folderId }).catch((e) => console.warn("Drag move note error:", e));
+    } else {
+      persistLocalMirror();
+    }
+
+    if (folderChanged) {
+      const pathText = getFolderPath(targetFolderId).map((x) => x.name).join(" / ") || "未分类";
+      renderActiveDocument();
+      showToast(`已移至「${pathText}」`);
+    } else {
+      renderFileTree();
+    }
+  }
+
+  function moveFolderToParent(folderId, newParentId) {
+    const folder = state.folders.find((f) => f.id === folderId);
+    if (!folder) return;
+    const targetParent = newParentId || null;
+    if ((folder.parentId || null) === targetParent) return;
+    if (targetParent && getDescendantFolderIds(folderId).has(targetParent)) return;
+
+    folder.parentId = targetParent;
+    if (targetParent) {
+      getFolderPath(targetParent).forEach((f) => {
+        f.open = true;
+        if (api.enabled) api.updateFolder(f.id, { open: true }).catch(() => {});
+      });
+    }
+
+    if (api.enabled) {
+      api.updateFolder(folder.id, { parentId: targetParent }).catch((e) => console.warn("Drag move folder error:", e));
+    } else {
+      persistLocalMirror();
+    }
+    renderActiveDocument();
+    const destName = targetParent ? getFolderPath(targetParent).map((x) => x.name).join(" / ") : "顶层目录";
+    showToast(`文件夹「${folder.name}」已移至「${destName}」`);
+  }
+
+  function bindFileTreeDragAndDrop(treeEl) {
+    const rootDz = treeEl.querySelector("#tree-root-dropzone");
+
+    // 拖拽笔记
+    treeEl.querySelectorAll(".note-row[draggable='true']").forEach((row) => {
+      row.addEventListener("dragstart", (e) => {
+        if (e.target.closest("button")) {
+          e.preventDefault();
+          return;
+        }
+        const docId = row.dataset.docId;
+        dragState = { type: "doc", id: docId };
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", `doc:${docId}`);
+        requestAnimationFrame(() => row.classList.add("dragging"));
+      });
+
+      row.addEventListener("dragend", () => {
+        dragState = null;
+        clearTreeDragVisuals(treeEl);
+      });
+
+      row.addEventListener("dragover", (e) => {
+        if (!dragState || dragState.type !== "doc") return;
+        if (dragState.id === row.dataset.docId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+
+        treeEl.querySelectorAll(".drop-before, .drop-after, .drop-target, .drop-into").forEach((el) => {
+          el.classList.remove("drop-before", "drop-after", "drop-target", "drop-into");
+        });
+        const rect = row.getBoundingClientRect();
+        const isAfter = e.clientY > rect.top + rect.height / 2;
+        row.classList.add(isAfter ? "drop-after" : "drop-before");
+        const block = row.closest(".folder-block");
+        if (block) {
+          block.classList.add("drop-into");
+          const fRow = block.querySelector(":scope > .folder-row");
+          if (fRow) fRow.classList.add("drop-target");
+        }
+      });
+
+      row.addEventListener("drop", (e) => {
+        if (!dragState || dragState.type !== "doc") return;
+        const targetDocId = row.dataset.docId;
+        if (dragState.id === targetDocId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = row.getBoundingClientRect();
+        const isAfter = e.clientY > rect.top + rect.height / 2;
+        const targetDoc = state.docs.find((d) => d.id === targetDocId);
+        const draggedId = dragState.id;
+        dragState = null;
+        clearTreeDragVisuals(treeEl);
+        if (targetDoc) {
+          moveDocToFolderAndPosition(draggedId, targetDoc.folderId, targetDocId, isAfter);
+        }
+      });
+    });
+
+    // 拖拽文件夹 & 文件夹作为放置目标（同时接收笔记和子文件夹）
+    treeEl.querySelectorAll(".folder-block").forEach((block) => {
+      const folderId = block.dataset.folderId;
+      const folderRow = block.querySelector(":scope > .folder-row");
+      if (!folderRow) return;
+
+      folderRow.addEventListener("dragstart", (e) => {
+        if (e.target.closest("button")) {
+          e.preventDefault();
+          return;
+        }
+        dragState = { type: "folder", id: folderId };
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", `folder:${folderId}`);
+        requestAnimationFrame(() => block.classList.add("dragging"));
+        const draggedFolder = state.folders.find((f) => f.id === folderId);
+        if (rootDz && draggedFolder && draggedFolder.parentId) {
+          rootDz.hidden = false;
+        }
+      });
+
+      folderRow.addEventListener("dragend", () => {
+        dragState = null;
+        clearTreeDragVisuals(treeEl);
+      });
+
+      const canDropHere = () => {
+        if (!dragState) return false;
+        if (dragState.type === "doc") return true;
+        if (dragState.type === "folder") {
+          return !getDescendantFolderIds(dragState.id).has(folderId);
+        }
+        return false;
+      };
+
+      const onFolderDragOver = (e) => {
+        if (!canDropHere()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        treeEl.querySelectorAll(".drop-before, .drop-after, .drop-target, .drop-into").forEach((el) => {
+          if (el !== folderRow && el !== block) {
+            el.classList.remove("drop-before", "drop-after", "drop-target", "drop-into");
+          }
+        });
+        folderRow.classList.add("drop-target");
+        block.classList.add("drop-into");
+
+        // 悬停折叠文件夹 420ms 自动展开，方便继续拖进子文件夹
+        const fObj = state.folders.find((x) => x.id === folderId);
+        if (fObj && !fObj.open && !dragAutoOpenTimer) {
+          dragAutoOpenTimer = setTimeout(() => {
+            dragAutoOpenTimer = null;
+            fObj.open = true;
+            block.classList.remove("closed");
+            if (api.enabled) api.updateFolder(fObj.id, { open: true }).catch(() => {});
+          }, 420);
+        }
+      };
+
+      const onFolderDragLeave = (e) => {
+        if (!block.contains(e.relatedTarget)) {
+          folderRow.classList.remove("drop-target");
+          block.classList.remove("drop-into");
+          clearTimeout(dragAutoOpenTimer);
+          dragAutoOpenTimer = null;
+        }
+      };
+
+      const onFolderDrop = (e) => {
+        if (!canDropHere()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const payload = dragState;
+        dragState = null;
+        clearTreeDragVisuals(treeEl);
+        if (payload.type === "doc") {
+          moveDocToFolderAndPosition(payload.id, folderId);
+        } else if (payload.type === "folder") {
+          moveFolderToParent(payload.id, folderId);
+        }
+      };
+
+      folderRow.addEventListener("dragover", onFolderDragOver);
+      folderRow.addEventListener("dragleave", onFolderDragLeave);
+      folderRow.addEventListener("drop", onFolderDrop);
+
+      const childrenBox = block.querySelector(":scope > .folder-children");
+      if (childrenBox) {
+        childrenBox.addEventListener("dragover", (e) => {
+          if (e.target.closest(".folder-block") !== block) return;
+          onFolderDragOver(e);
+        });
+        childrenBox.addEventListener("dragleave", onFolderDragLeave);
+        childrenBox.addEventListener("drop", (e) => {
+          if (e.target.closest(".folder-block") !== block) return;
+          onFolderDrop(e);
+        });
+      }
+    });
+
+    // 顶层根目录放置区（用于把子文件夹拖回顶层）
+    if (rootDz) {
+      rootDz.addEventListener("dragover", (e) => {
+        if (!dragState || dragState.type !== "folder") return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        rootDz.classList.add("active");
+      });
+      rootDz.addEventListener("dragleave", () => rootDz.classList.remove("active"));
+      rootDz.addEventListener("drop", (e) => {
+        if (!dragState || dragState.type !== "folder") return;
+        e.preventDefault();
+        e.stopPropagation();
+        const id = dragState.id;
+        dragState = null;
+        clearTreeDragVisuals(treeEl);
+        moveFolderToParent(id, null);
+      });
+    }
   }
 
   /* ---------------- 自动由文件夹路径派生的标签栏 ---------------- */
@@ -1144,33 +1664,34 @@
     return newDoc;
   }
 
-  function moveDocumentDialog(docId) {
+  async function moveDocumentDialog(docId) {
     const doc = state.docs.find((d) => d.id === docId);
     if (!doc) return;
-    const listText = state.folders
-      .map((f, i) => `${i + 1}. ${getFolderPath(f.id).map((x) => x.name).join(" / ")}`)
-      .join("\n");
-    const ans = prompt(`移动「${doc.title}」到哪个文件夹？（输入编号）\n\n${listText}`);
-    const idx = Number(ans) - 1;
-    if (!Number.isInteger(idx) || idx < 0 || idx >= state.folders.length) return;
-    doc.folderId = state.folders[idx].id;
-    getFolderPath(doc.folderId).forEach((f) => { f.open = true; });
-    if (api.enabled) {
-      api.updateNote(doc.id, { folderId: doc.folderId }).catch((e) => console.warn("Move note error:", e));
-    } else {
-      persistLocalMirror();
-    }
-    renderActiveDocument();
-    showToast(`已移动至 ${getFolderPath(doc.folderId).map((x) => x.name).join(" / ")}`);
+    const targetFolderId = await openFolderPickerDialog({
+      title: "移动笔记",
+      desc: `为「${doc.title || "无标题笔记"}」选择目标文件夹（路径标签将自动同步，也可直接拖拽笔记移动）`,
+      currentFolderId: doc.folderId
+    });
+    if (!targetFolderId || targetFolderId === doc.folderId) return;
+    moveDocToFolderAndPosition(doc.id, targetFolderId);
   }
 
-  function deleteDocument(docId) {
+  async function deleteDocument(docId) {
     const doc = state.docs.find((d) => d.id === docId);
-    if (!doc || !confirm(`确定删除笔记「${doc.title || "无标题笔记"}」吗？`)) return;
+    if (!doc) return;
+    const ok = await openConfirmDialog({
+      title: "删除笔记",
+      desc: `确定永久删除笔记「${doc.title || "无标题笔记"}」吗？此操作无法撤销。`,
+      icon: "trash",
+      confirmText: "删除笔记",
+      danger: true
+    });
+    if (!ok) return;
     if (pendingNoteSaveId === docId) {
       clearTimeout(saveTimer);
       pendingNoteSaveId = null;
     }
+    dirtyNoteIds.delete(docId);
     state.docs = state.docs.filter((d) => d.id !== docId);
     state.navHistory = state.navHistory.filter((id) => id !== docId);
     if (state.activeDocId === docId) {
@@ -1187,12 +1708,20 @@
     showToast(`已删除「${doc.title || "无标题笔记"}」`);
   }
 
-  function createFolder(parentId = null) {
+  async function createFolder(parentId = null) {
     const parent = parentId ? state.folders.find((f) => f.id === parentId) : null;
-    const name = prompt(parent ? `在「${parent.name}」下新建子文件夹：` : "新建顶层文件夹名称：", "新文件夹");
-    if (!name || !name.trim()) return;
+    const parentPath = parent ? getFolderPath(parent.id).map((x) => x.name).join(" / ") : "";
+    const name = await openInputDialog({
+      title: parent ? "新建子文件夹" : "新建文件夹",
+      desc: parent ? `将创建在「${parentPath}」下，其内笔记自动继承多级路径标签` : "文件夹层级会自动生成对应笔记的 #路径标签",
+      icon: "folder",
+      value: "",
+      placeholder: "输入文件夹名称，例如：有机化学、力学…",
+      confirmText: "创建"
+    });
+    if (!name) return;
     if (parent) parent.open = true;
-    const folder = { id: "f-" + Date.now(), name: name.trim(), parentId: parent ? parent.id : null, open: true };
+    const folder = { id: "f-" + Date.now(), name, parentId: parent ? parent.id : null, open: true };
     state.folders.push(folder);
     if (api.enabled) {
       api.createFolder(folder).catch((e) => console.warn("Create folder error:", e));
@@ -1200,33 +1729,49 @@
       persistLocalMirror();
     }
     renderFileTree();
-    showToast(`已创建文件夹「${name.trim()}」`);
+    showToast(`已创建文件夹「${name}」`);
   }
 
-  function renameFolder(folderId) {
+  async function renameFolder(folderId) {
     const f = state.folders.find((x) => x.id === folderId);
     if (!f) return;
-    const next = prompt("重命名文件夹（该目录下笔记的路径标签会同步更新）：", f.name);
-    if (!next || !next.trim()) return;
-    f.name = next.trim();
+    const next = await openInputDialog({
+      title: "重命名文件夹",
+      desc: "该目录下所有笔记的 #路径标签 与知识图谱会同步更新",
+      icon: "edit",
+      value: f.name,
+      placeholder: "输入新的文件夹名称",
+      confirmText: "保存名称"
+    });
+    if (!next || next === f.name) return;
+    f.name = next;
     if (api.enabled) {
       api.updateFolder(folderId, { name: f.name }).catch((e) => console.warn("Rename folder error:", e));
     } else {
       persistLocalMirror();
     }
     renderActiveDocument();
+    showToast(`已重命名为「${f.name}」`);
   }
 
-  function deleteFolder(folderId) {
+  async function deleteFolder(folderId) {
     const desc = getDescendantFolderIds(folderId);
     const remaining = state.folders.filter((f) => !desc.has(f.id));
     const f = state.folders.find((x) => x.id === folderId);
     if (!f) return;
     const hasDocsInside = state.docs.some((d) => desc.has(d.folderId));
-    const msg = remaining.length > 0
-      ? (hasDocsInside ? `删除文件夹「${f.name}」及其子文件夹？（其下笔记将移至「${remaining[0].name}」）` : `确定删除空文件夹「${f.name}」吗？`)
-      : (hasDocsInside ? `删除最后一个文件夹「${f.name}」？（其下笔记将保留为未分类）` : `确定删除文件夹「${f.name}」吗？`);
-    if (!confirm(msg)) return;
+    const hasChildren = desc.size > 1;
+    const detail = remaining.length > 0
+      ? (hasDocsInside ? `其下笔记将安全移至「${remaining[0].name}」，不会丢失内容。` : (hasChildren ? "该文件夹及其空子文件夹将被移除。" : "确定移除这个空文件夹吗？"))
+      : (hasDocsInside ? "这是最后一个文件夹，其下笔记将保留为未分类。" : "确定移除这个空文件夹吗？");
+    const ok = await openConfirmDialog({
+      title: `删除文件夹「${f.name}」`,
+      desc: detail,
+      icon: "trash",
+      confirmText: "删除文件夹",
+      danger: true
+    });
+    if (!ok) return;
     const fallbackId = remaining.length > 0 ? remaining[0].id : null;
     state.docs.forEach((d) => {
       if (desc.has(d.folderId)) d.folderId = fallbackId;
@@ -1238,6 +1783,7 @@
       persistLocalMirror();
     }
     renderActiveDocument();
+    showToast(`已删除文件夹「${f.name}」`);
   }
 
   /* ---------------- 布局与外观 ---------------- */
@@ -1611,7 +2157,15 @@
     });
 
     document.getElementById("btn-reset-demo").addEventListener("click", async () => {
-      if (!confirm("确定重置为默认示例笔记吗？")) return;
+      closeAllPopovers();
+      const ok = await openConfirmDialog({
+        title: "重置为默认示例笔记",
+        desc: "这会用内置示例替换当前所有本地笔记和文件夹，建议先导出备份。",
+        icon: "reset",
+        confirmText: "确认重置",
+        danger: true
+      });
+      if (!ok) return;
       localStorage.removeItem(STORAGE_KEY);
       state.folders = JSON.parse(JSON.stringify(SEED_FOLDERS));
       state.docs = JSON.parse(JSON.stringify(SEED_DOCUMENTS));
@@ -1707,14 +2261,22 @@
       closeLinkActionBar();
       if (tid) openInSplitView(tid);
     });
-    document.getElementById("btn-link-rename").addEventListener("click", () => {
-      if (!state.activeLinkEl) return;
-      const next = prompt("修改此链接在当前句中的显示文字：", state.activeLinkEl.textContent);
-      if (next && next.trim()) {
-        state.activeLinkEl.textContent = next.trim();
+    document.getElementById("btn-link-rename").addEventListener("click", async () => {
+      const targetLinkEl = state.activeLinkEl;
+      if (!targetLinkEl) return;
+      closeLinkActionBar();
+      const next = await openInputDialog({
+        title: "修改链接显示文字",
+        desc: "仅改变当前句子中的显示文本，不影响目标笔记标题",
+        icon: "edit",
+        value: targetLinkEl.textContent,
+        placeholder: "输入显示文字",
+        confirmText: "应用"
+      });
+      if (next) {
+        targetLinkEl.textContent = next;
         editor.emitChange();
       }
-      closeLinkActionBar();
     });
     document.getElementById("btn-link-unlink").addEventListener("click", () => {
       if (!state.activeLinkEl) return;
