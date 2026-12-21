@@ -120,6 +120,18 @@ class TestNotesBackend(unittest.TestCase):
         moved_n1 = [d for d in boot["notes"] if d["id"] == n1["id"]][0]
         self.assertEqual(moved_n1["folderId"], root["id"])
 
+        # 9. Deleting all notes (including the very last note) and last folder succeeds cleanly
+        status, _ = self._req("DELETE", f"/api/notes/{n1['id']}")
+        self.assertEqual(status, 200)
+        status, _ = self._req("DELETE", f"/api/notes/{n2['id']}")
+        self.assertEqual(status, 200)
+        status, del_root = self._req("DELETE", f"/api/folders/{root['id']}")
+        self.assertEqual(status, 200)
+        self.assertIsNone(del_root["fallbackFolderId"])
+        _, boot_empty = self._req("GET", "/api/bootstrap")
+        self.assertEqual(boot_empty["notes"], [])
+        self.assertEqual(boot_empty["folders"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

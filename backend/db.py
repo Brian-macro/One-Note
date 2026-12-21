@@ -502,9 +502,7 @@ class NotesDatabase:
                         desc.add(r["id"])
                         changed = True
             remaining = [r["id"] for r in all_rows if r["id"] not in desc]
-            if not remaining:
-                raise ValueError("cannot delete the last remaining folder")
-            fallback_id = remaining[0]
+            fallback_id = remaining[0] if remaining else None
             placeholders = ",".join("?" for _ in desc)
             self.conn.execute(
                 f"UPDATE notes SET folder_id = ?, updated_at = ? WHERE folder_id IN ({placeholders})",
@@ -562,9 +560,6 @@ class NotesDatabase:
 
     def delete_note(self, note_id: str) -> bool:
         with self._lock:
-            count = self.conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
-            if count <= 1:
-                raise ValueError("cannot delete the last remaining note")
             cur = self.conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
             self.conn.execute("DELETE FROM links WHERE target_id = ?", (note_id,))
             self.conn.commit()

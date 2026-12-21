@@ -131,6 +131,7 @@
 
   function currentSettingsSnapshot() {
     return {
+      initialized: true,
       activeDocId: state.activeDocId,
       refDocId: state.refDocId,
       layout: state.layout,
@@ -157,8 +158,13 @@
     if (hasBackend) {
       try {
         let data = await api.bootstrap();
-        if (!data.folders || data.folders.length === 0 || !data.notes || data.notes.length === 0) {
+        const isFreshDb =
+          (!data.folders || data.folders.length === 0) &&
+          (!data.notes || data.notes.length === 0) &&
+          !(data.settings && data.settings.initialized);
+        if (isFreshDb) {
           const defaultSettings = {
+            initialized: true,
             activeDocId: SEED_DOCUMENTS[0].id,
             refDocId: SEED_DOCUMENTS[2] ? SEED_DOCUMENTS[2].id : SEED_DOCUMENTS[0].id,
             layout: "book",
@@ -169,11 +175,16 @@
           };
           data = await api.seed(SEED_FOLDERS, SEED_DOCUMENTS, defaultSettings);
         }
-        state.folders = data.folders;
-        state.docs = data.notes;
+        state.folders = data.folders || [];
+        state.docs = data.notes || [];
         applySettingsFromObj(data.settings);
-        if (!state.docs.some((d) => d.id === state.activeDocId)) {
+        if (state.docs.length > 0 && !state.docs.some((d) => d.id === state.activeDocId)) {
           state.activeDocId = state.docs[0].id;
+        } else if (state.docs.length === 0) {
+          state.activeDocId = null;
+        }
+        if (!(data.settings && data.settings.initialized)) {
+          api.patchSettings({ initialized: true }).catch(() => {});
         }
         const ind = document.getElementById("save-indicator");
         if (ind) ind.title = `SQLite 本地库：${data.dataDir}`;
@@ -188,10 +199,11 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.docs) && parsed.docs.length > 0 && Array.isArray(parsed.folders)) {
+        if (Array.isArray(parsed.docs) && Array.isArray(parsed.folders) && (parsed.docs.length > 0 || parsed.initialized)) {
           state.folders = parsed.folders;
           state.docs = parsed.docs;
           applySettingsFromObj(parsed);
+          if (state.docs.length === 0) state.activeDocId = null;
           return;
         }
       }
@@ -420,7 +432,7 @@
               <span class="row-actions">
                 <button class="micro-btn" data-move-doc="${doc.id}" title="移动到其他文件夹（自动更新路径标签）">↦</button>
                 <button class="micro-btn" data-open-split="${doc.id}" title="在右侧分栏对照">◫</button>
-                ${state.docs.length > 1 ? `<button class="micro-btn danger" data-del-doc="${doc.id}" title="删除笔记">✕</button>` : ""}
+                <button class="micro-btn danger" data-del-doc="${doc.id}" title="删除笔记">✕</button>
               </span>
             </div>
           `;
@@ -441,7 +453,7 @@
                 <svg class="ti xs" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
               </button>
               <button class="micro-btn" data-rename-folder="${folder.id}" title="重命名文件夹">✎</button>
-              ${state.folders.length > 1 ? `<button class="micro-btn danger" data-del-folder="${folder.id}" title="删除文件夹">✕</button>` : ""}
+              <button class="micro-btn danger" data-del-folder="${folder.id}" title="删除文件夹">✕</button>
             </span>
           </div>
           <div class="folder-children">
@@ -459,8 +471,31 @@
     const q = state.searchQuery.trim().toLowerCase();
     const graphData = buildGraphData();
     const treeHtml = renderFolderBranch(null, q);
+    const folderIds = new Set(state.folders.map((f) => f.id));
+    const orphanDocs = state.docs.filter((doc) => {
+      if (doc.folderId && folderIds.has(doc.folderId)) return false;
+      if (!q) return true;
+      return (doc.title || "").toLowerCase().includes(q) || stripHtml(doc.content).toLowerCase().includes(q);
+    });
+    const orphanHtml = orphanDocs
+      .map((doc) => {
+        const active = doc.id === state.activeDocId ? "active" : "";
+        return `
+          <div class="note-row ${active}" data-doc-id="${doc.id}">
+            <svg class="ti xs note-row-ico" viewBox="0 0 24 24"><path d="M6 4h8l4 4v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><polyline points="14 4 14 8 18 8"/></svg>
+            <span class="note-row-title">${escapeHtml(doc.title || "无标题笔记")}</span>
+            <span class="row-actions">
+              <button class="micro-btn" data-move-doc="${doc.id}" title="移动到其他文件夹（自动更新路径标签）">↦</button>
+              <button class="micro-btn" data-open-split="${doc.id}" title="在右侧分栏对照">◫</button>
+              <button class="micro-btn danger" data-del-doc="${doc.id}" title="删除笔记">✕</button>
+            </span>
+          </div>
+        `;
+      })
+      .join("");
 
-    treeEl.innerHTML = treeHtml || `<div class="empty-note">未找到匹配的笔记</div>`;
+    const combined = treeHtml + orphanHtml;
+    treeEl.innerHTML = combined || `<div class="empty-note">${q ? "未找到匹配的笔记" : "暂无文件夹，点击上方新建"}</div>`;
     document.getElementById("stats-summary").textContent = `${state.docs.length} 笔记 · ${graphData.edges.length} 连接`;
 
     treeEl.querySelectorAll("[data-toggle-folder]").forEach((row) => {
@@ -583,7 +618,23 @@
 
   function renderActiveDocument() {
     const doc = getActiveDoc();
-    if (!doc) return;
+    const sheet = document.getElementById("doc-sheet");
+    const emptyWs = document.getElementById("empty-workspace");
+    const formatBar = document.querySelector(".format-bar");
+    if (!doc) {
+      if (sheet) sheet.hidden = true;
+      if (emptyWs) emptyWs.hidden = false;
+      if (formatBar) formatBar.hidden = true;
+      updateNavBackButton();
+      document.getElementById("crumb-folder").textContent = "工作区";
+      document.getElementById("crumb-doc").textContent = "暂无笔记";
+      renderReferencePane();
+      refreshKnowledgeViews(false);
+      return;
+    }
+    if (sheet) sheet.hidden = false;
+    if (emptyWs) emptyWs.hidden = true;
+    if (formatBar) formatBar.hidden = false;
     updateNavBackButton();
     updateTopBreadcrumb(doc);
     renderPathTags(doc);
@@ -599,11 +650,11 @@
   function refreshKnowledgeViews(forceGraphRelayout = false) {
     const graphData = buildGraphData();
     const doc = getActiveDoc();
-    if (!doc) return;
+    const docId = doc ? doc.id : null;
 
     renderFileTree();
-    renderLinksPanel(doc.id, graphData);
-    renderMiniGraph(doc.id, graphData, forceGraphRelayout);
+    renderLinksPanel(docId, graphData);
+    renderMiniGraph(docId, graphData, forceGraphRelayout);
 
     if (!document.getElementById("full-graph-modal").hidden) {
       renderFullGraph(graphData, forceGraphRelayout);
@@ -616,13 +667,18 @@
     let edges = graphData.edges;
 
     if (state.graphScope === "local") {
-      const keepIds = new Set([activeDocId]);
-      for (const e of graphData.edges) {
-        if (e.source === activeDocId) keepIds.add(e.target);
-        if (e.target === activeDocId) keepIds.add(e.source);
+      if (!activeDocId) {
+        nodes = [];
+        edges = [];
+      } else {
+        const keepIds = new Set([activeDocId]);
+        for (const e of graphData.edges) {
+          if (e.source === activeDocId) keepIds.add(e.target);
+          if (e.target === activeDocId) keepIds.add(e.source);
+        }
+        nodes = graphData.nodes.filter((n) => keepIds.has(n.id));
+        edges = graphData.edges.filter((e) => keepIds.has(e.source) && keepIds.has(e.target));
       }
-      nodes = graphData.nodes.filter((n) => keepIds.has(n.id));
-      edges = graphData.edges.filter((e) => keepIds.has(e.source) && keepIds.has(e.target));
     }
 
     miniGraph.setData(nodes, edges, activeDocId, { forceRelayout });
@@ -670,8 +726,8 @@
 
   function renderLinksPanel(activeDocId, graphData) {
     const docById = new Map(state.docs.map((d) => [d.id, d]));
-    const backlinks = graphData.backlinksByDoc.get(activeDocId) || [];
-    const outlinks = (graphData.outlinksByDoc.get(activeDocId) || []).filter((l) => docById.has(l.targetId));
+    const backlinks = (activeDocId && graphData.backlinksByDoc.get(activeDocId)) || [];
+    const outlinks = ((activeDocId && graphData.outlinksByDoc.get(activeDocId)) || []).filter((l) => docById.has(l.targetId));
 
     const total = backlinks.length + outlinks.length;
     const badge = document.getElementById("link-count-badge");
@@ -728,7 +784,7 @@
 
   function renderReferencePane() {
     const pane = document.getElementById("reference-pane");
-    const isSplit = state.layout === "split";
+    const isSplit = state.layout === "split" && state.docs.length > 0;
     pane.hidden = !isSplit;
     if (!isSplit) return;
 
@@ -998,7 +1054,13 @@
   function createDocument(title, folderId, switchNow = true) {
     flushPendingNoteSave();
     const id = "n-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
-    const fId = folderId || state.folders[0].id;
+    let fId = folderId || (state.folders[0] ? state.folders[0].id : null);
+    if (!fId) {
+      const defFolder = { id: "f-" + Date.now(), name: "默认笔记", parentId: null, open: true };
+      state.folders.push(defFolder);
+      if (api.enabled) api.createFolder(defFolder).catch((e) => console.warn("Create default folder error:", e));
+      fId = defFolder.id;
+    }
     getFolderPath(fId).forEach((f) => {
       f.open = true;
       if (api.enabled) api.updateFolder(f.id, { open: true }).catch(() => {});
@@ -1051,16 +1113,26 @@
   }
 
   function deleteDocument(docId) {
-    if (state.docs.length <= 1) return;
     const doc = state.docs.find((d) => d.id === docId);
-    if (!doc || !confirm(`确定删除笔记「${doc.title}」吗？`)) return;
+    if (!doc || !confirm(`确定删除笔记「${doc.title || "无标题笔记"}」吗？`)) return;
+    if (pendingNoteSaveId === docId) {
+      clearTimeout(saveTimer);
+      pendingNoteSaveId = null;
+    }
     state.docs = state.docs.filter((d) => d.id !== docId);
-    if (state.activeDocId === docId) state.activeDocId = state.docs[0].id;
+    state.navHistory = state.navHistory.filter((id) => id !== docId);
+    if (state.activeDocId === docId) {
+      state.activeDocId = state.docs[0] ? state.docs[0].id : null;
+    }
+    if (state.refDocId === docId) {
+      state.refDocId = null;
+    }
     if (api.enabled) {
       api.deleteNote(docId).catch((e) => console.warn("Delete note error:", e));
     }
     persistState();
     renderActiveDocument();
+    showToast(`已删除「${doc.title || "无标题笔记"}」`);
   }
 
   function createFolder(parentId = null) {
@@ -1096,11 +1168,16 @@
   function deleteFolder(folderId) {
     const desc = getDescendantFolderIds(folderId);
     const remaining = state.folders.filter((f) => !desc.has(f.id));
-    if (remaining.length === 0) return;
     const f = state.folders.find((x) => x.id === folderId);
-    if (!f || !confirm(`删除文件夹「${f.name}」及其子文件夹？（其下笔记将移至「${remaining[0].name}」）`)) return;
+    if (!f) return;
+    const hasDocsInside = state.docs.some((d) => desc.has(d.folderId));
+    const msg = remaining.length > 0
+      ? (hasDocsInside ? `删除文件夹「${f.name}」及其子文件夹？（其下笔记将移至「${remaining[0].name}」）` : `确定删除空文件夹「${f.name}」吗？`)
+      : (hasDocsInside ? `删除最后一个文件夹「${f.name}」？（其下笔记将保留为未分类）` : `确定删除文件夹「${f.name}」吗？`);
+    if (!confirm(msg)) return;
+    const fallbackId = remaining.length > 0 ? remaining[0].id : null;
     state.docs.forEach((d) => {
-      if (desc.has(d.folderId)) d.folderId = remaining[0].id;
+      if (desc.has(d.folderId)) d.folderId = fallbackId;
     });
     state.folders = remaining;
     if (api.enabled) {
@@ -1358,8 +1435,14 @@
 
     document.getElementById("btn-new-doc").addEventListener("click", () => {
       const cur = getActiveDoc();
-      createDocument("无标题笔记", cur ? cur.folderId : state.folders[0].id, true);
+      createDocument("无标题笔记", cur ? cur.folderId : (state.folders[0] ? state.folders[0].id : null), true);
     });
+    const emptyNewBtn = document.getElementById("btn-empty-new-doc");
+    if (emptyNewBtn) {
+      emptyNewBtn.addEventListener("click", () => {
+        createDocument("无标题笔记", state.folders[0] ? state.folders[0].id : null, true);
+      });
+    }
     document.getElementById("btn-new-folder").addEventListener("click", () => createFolder(null));
     document.getElementById("doc-search-input").addEventListener("input", (e) => {
       state.searchQuery = e.target.value;

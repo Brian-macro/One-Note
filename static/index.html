@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>One Note</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="vendor/katex/katex.min.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -301,6 +302,15 @@
                 data-placeholder="开始自由书写……输入 @ 插入双向链接，选中文字可调整字号、颜色或添加波浪重点线。"
               ></div>
             </article>
+
+            <div id="empty-workspace" class="empty-workspace" hidden>
+              <div class="empty-ws-card">
+                <svg class="ti empty-ws-ico" viewBox="0 0 24 24"><path d="M6 4h8l4 4v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><polyline points="14 4 14 8 18 8"/></svg>
+                <h2 class="empty-ws-title">工作区暂无笔记</h2>
+                <p class="empty-ws-sub">新建一篇空白笔记开始写作，或在左侧管理你的文件夹。</p>
+                <button id="btn-empty-new-doc" class="empty-ws-btn">+ 新建笔记</button>
+              </div>
+            </div>
           </section>
 
           <!-- 双栏对照区（与左侧完全一致的排版结构，仅右上角极简 ✕ 关闭） -->
