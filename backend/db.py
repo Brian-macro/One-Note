@@ -540,6 +540,14 @@ class NotesDatabase:
         with self._lock:
             row = self.conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
             if not row:
+                # Upsert safely if PATCH races ahead of POST on a newly created note
+                if "title" in patch or "content" in patch:
+                    return self.create_note(
+                        title=str(patch.get("title") or "无标题笔记"),
+                        folder_id=patch.get("folderId"),
+                        content=str(patch.get("content") or "<p><br></p>"),
+                        note_id=note_id,
+                    )
                 return None
             title = str(patch["title"]) if "title" in patch else row["title"]
             folder_id = row["folder_id"]

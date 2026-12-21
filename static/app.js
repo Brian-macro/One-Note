@@ -84,9 +84,12 @@
   let miniGraph = null;
   let fullGraph = null;
   let saveTimer = null;
+  let saveRetryTimer = null;
   let settingsTimer = null;
   let toastTimer = null;
   let pendingNoteSaveId = null;
+  let dirtyNoteIds = new Set();
+  const pendingCreates = new Map();
 
   /* ---------------- 文件夹层级路径与自动标签派生 ---------------- */
 
@@ -216,8 +219,8 @@
     state.refDocId = state.docs[2] ? state.docs[2].id : state.docs[0].id;
   }
 
-  function persistLocalMirror() {
-    if (api.enabled) return;
+  function persistLocalMirror(forceBackup = false) {
+    if (api.enabled && !forceBackup) return;
     try {
       localStorage.setItem(
         STORAGE_KEY,
@@ -243,40 +246,85 @@
   }
 
   function flushPendingNoteSave() {
-    if (!pendingNoteSaveId) return;
+    if (!pendingNoteSaveId && dirtyNoteIds.size === 0) return;
     clearTimeout(saveTimer);
-    const id = pendingNoteSaveId;
+    clearTimeout(saveRetryTimer);
+    if (pendingNoteSaveId) dirtyNoteIds.add(pendingNoteSaveId);
     pendingNoteSaveId = null;
-    const doc = state.docs.find((d) => d.id === id);
-    if (!doc) return;
-    if (api.enabled) {
-      api.updateNote(doc.id, { title: doc.title, content: doc.content, folderId: doc.folderId }).catch((e) => console.warn("Note save error:", e));
-    } else {
-      persistLocalMirror();
+    const ids = Array.from(dirtyNoteIds);
+    dirtyNoteIds.clear();
+    for (const id of ids) {
+      const doc = state.docs.find((d) => d.id === id);
+      if (!doc) continue;
+      if (api.enabled) {
+        api
+          .updateNote(doc.id, { title: doc.title, content: doc.content, folderId: doc.folderId }, { keepalive: true })
+          .catch((e) => {
+            console.warn("Note flush error:", e);
+            dirtyNoteIds.add(doc.id);
+            persistLocalMirror(true);
+          });
+      } else {
+        persistLocalMirror();
+      }
+    }
+  }
+
+  async function saveDirtyNotesNow(retryCount = 0) {
+    const ind = document.getElementById("save-indicator");
+    const ids = Array.from(dirtyNoteIds);
+    if (ids.length === 0) {
+      if (ind) ind.textContent = "已保存";
+      return;
+    }
+    let failed = false;
+    for (const id of ids) {
+      const doc = state.docs.find((d) => d.id === id);
+      if (!doc) {
+        dirtyNoteIds.delete(id);
+        continue;
+      }
+      if (api.enabled) {
+        try {
+          if (pendingCreates.has(id)) {
+            await pendingCreates.get(id).catch(() => {});
+          }
+          await api.updateNote(doc.id, { title: doc.title, content: doc.content, folderId: doc.folderId });
+          dirtyNoteIds.delete(id);
+        } catch (err) {
+          console.warn("SQLite save error:", err);
+          failed = true;
+          persistLocalMirror(true);
+        }
+      } else {
+        persistLocalMirror();
+        dirtyNoteIds.delete(id);
+      }
+    }
+    if (failed) {
+      if (ind) {
+        ind.textContent = "本地服务断开，正在重连…";
+        ind.title = "草稿已暂存在浏览器缓存，恢复连接后自动写入 SQLite";
+      }
+      clearTimeout(saveRetryTimer);
+      const delay = Math.min(5000, 1000 * Math.pow(1.6, retryCount));
+      saveRetryTimer = setTimeout(() => saveDirtyNotesNow(retryCount + 1), delay);
+    } else if (ind) {
+      ind.textContent = "已保存";
     }
   }
 
   function scheduleSave(docId) {
     const ind = document.getElementById("save-indicator");
     if (ind) ind.textContent = "保存中…";
-    pendingNoteSaveId = docId || state.activeDocId;
+    const targetId = docId || state.activeDocId;
+    if (!targetId) return;
+    pendingNoteSaveId = targetId;
+    dirtyNoteIds.add(targetId);
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      const targetId = pendingNoteSaveId;
+    saveTimer = setTimeout(() => {
       pendingNoteSaveId = null;
-      const doc = state.docs.find((d) => d.id === targetId);
-      if (doc && api.enabled) {
-        try {
-          await api.updateNote(doc.id, { title: doc.title, content: doc.content, folderId: doc.folderId });
-        } catch (err) {
-          console.warn("SQLite save error:", err);
-          if (ind) ind.textContent = "保存失败";
-          return;
-        }
-      } else {
-        persistLocalMirror();
-      }
-      if (ind) ind.textContent = "已保存";
+      saveDirtyNotesNow(0);
     }, 260);
   }
 
@@ -1075,7 +1123,11 @@
     };
     state.docs.push(newDoc);
     if (api.enabled) {
-      api.createNote(newDoc).catch((e) => console.warn("Create note error:", e));
+      const p = api
+        .createNote(newDoc)
+        .catch((e) => console.warn("Create note error:", e))
+        .finally(() => pendingCreates.delete(id));
+      pendingCreates.set(id, p);
     } else {
       persistLocalMirror();
     }
@@ -1764,6 +1816,9 @@
     });
 
     window.addEventListener("beforeunload", flushPendingNoteSave);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushPendingNoteSave();
+    });
 
     miniGraph = new window.KnowledgeGraphView(
       document.getElementById("mini-graph-canvas"),

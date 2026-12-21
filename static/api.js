@@ -7,8 +7,8 @@
 (function (global) {
   const isHttp = window.location.protocol === "http:" || window.location.protocol === "https:";
 
-  async function req(method, path, body) {
-    const opts = { method, headers: {} };
+  async function req(method, path, body, extraOpts) {
+    const opts = { method, headers: {}, ...(extraOpts || {}) };
     if (body !== undefined) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
@@ -68,8 +68,8 @@
       return req("POST", "/api/notes", note);
     },
 
-    updateNote(id, patch) {
-      return req("PATCH", `/api/notes/${encodeURIComponent(id)}`, patch);
+    updateNote(id, patch, extraOpts) {
+      return req("PATCH", `/api/notes/${encodeURIComponent(id)}`, patch, extraOpts);
     },
 
     deleteNote(id) {

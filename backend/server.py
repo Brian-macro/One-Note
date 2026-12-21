@@ -95,7 +95,7 @@ class NotesHandler(BaseHTTPRequestHandler):
             path = urllib.parse.unquote(parsed.path)
 
             if path == "/api/health" and method == "GET":
-                return self._send_json({"ok": True, "dataDir": str(self.db.data_dir)})
+                return self._send_json({"ok": True, "service": "one-note", "dataDir": str(self.db.data_dir)})
 
             if path == "/api/bootstrap" and method == "GET":
                 return self._send_json(self.db.bootstrap())
