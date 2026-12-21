@@ -205,7 +205,7 @@ class NotesHandler(BaseHTTPRequestHandler):
 
             # Static UI files
             if method == "GET":
-                rel = "index.html" if path in ("", "/") else path.lstrip("/")
+                rel = "index.html" if path in ("", "/", "/onenote") else path.lstrip("/")
                 target = (STATIC_DIR / rel).resolve()
                 if STATIC_DIR.resolve() not in target.parents and target != STATIC_DIR.resolve():
                     return self._err(403, "forbidden")

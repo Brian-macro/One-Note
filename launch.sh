@@ -44,8 +44,8 @@ for _ in $(seq 1 60); do
 done
 [ -z "$URL" ] && { echo "后端启动超时"; cat "$LOG"; exit 1; }
 
-START_URL="$URL/"
-echo "Study Infra Notes → $START_URL"
+START_URL="$URL/onenote"
+echo "One Note → $START_URL"
 
 case "$MODE" in
   gtk)
@@ -63,9 +63,9 @@ case "$MODE" in
       python3 "$HERE/desktop_gtk.py" "$START_URL"
     else
       T0=$(date +%s)
-      "$CHROME" --app="$START_URL" \
+      CHROME_DESKTOP=one-note.desktop "$CHROME" --app="$START_URL" \
         --user-data-dir="$DATA_DIR/chrome-app-profile" \
-        --class=StudyInfraNotes --ozone-platform-hint=auto \
+        --class=chrome-127.0.0.1__onenote-Default --ozone-platform-hint=auto \
         --enable-features=UseOzonePlatform --no-first-run --no-default-browser-check
       if [ $(( $(date +%s) - T0 )) -lt 3 ]; then
         echo "窗口已交给现有 Chrome 实例，按 Ctrl+C 结束服务。"

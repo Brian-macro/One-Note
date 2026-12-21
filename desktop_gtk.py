@@ -6,14 +6,17 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gtk, WebKit2  # noqa: E402
+from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
 
 
 def main():
     url = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:18766/"
+    GLib.set_prgname("one-note")
+    GLib.set_application_name("One Note")
     win = Gtk.Window(title="One Note")
     win.set_default_size(1380, 880)
-    win.set_wmclass("OneNoteLocal", "OneNoteLocal")
+    win.set_wmclass("one-note", "one-note")
+    win.set_icon_name("one-note")
     win.connect("destroy", Gtk.main_quit)
 
     view = WebKit2.WebView()

@@ -499,11 +499,13 @@ html[data-layout="focus"] .focus-exit-btn { display: inline-flex !important; }
 }
 
 .format-bar {
-  height: 38px;
+  min-height: 38px;
   margin: 12px auto 14px;
-  padding: 0 8px;
+  padding: 4px 8px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 2px;
   max-width: calc(100% - 28px);
   background: var(--surface);
