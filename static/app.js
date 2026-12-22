@@ -471,6 +471,11 @@
     state.docs = JSON.parse(JSON.stringify(SEED_DOCUMENTS));
     state.activeDocId = state.docs[0].id;
     state.refDocId = state.docs[2] ? state.docs[2].id : state.docs[0].id;
+    const ind = document.getElementById("save-indicator");
+    if (ind) {
+      ind.textContent = "在线体验版";
+      ind.title = "浏览器本地缓存模式 · 下载本地版可启用 SQLite WAL 与 Markdown Zip 导出";
+    }
   }
 
   function persistLocalMirror(forceBackup = false) {
